@@ -1,0 +1,318 @@
+import os
+import json
+import datetime
+import logging
+from typing import Dict, Any, List
+from transformers import pipeline
+
+from google.adk import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Logging
+# -------------------
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+def load_config() -> Dict[str, Any]:
+    if os.path.exists(CONFIG_PATH):
+        with open(CONFIG_PATH, "r") as f:
+            return json.load(f)
+    raise FileNotFoundError("⚠️ config.json not found!")
+
+# -------------------
+# Load KB + Config
+# -------------------
+wellness_kb = load_kb()
+logger.info(f"📂 KB loaded: {wellness_kb}")
+
+config = load_config()
+config_log = {k: v for k, v in config.items() if k != "models"}
+if "models" in config:
+    config_log["models"] = "..."
+logger.info(f"⚙️ Config loaded: {config_log}")
+
+# -------------------
+# Hugging Face Models
+# -------------------
+device = 0 if os.environ.get("USE_GPU", "0") == "1" else -1
+
+sentiment_model = pipeline("sentiment-analysis", model=config["models"]["sentiment"], device=device)
+emotion_model = pipeline("text-classification", model=config["models"]["emotion"], top_k=None, device=device)
+suicide_model = pipeline("text-classification", model=config["models"]["suicide_risk"], top_k=None, device=device)
+
+# -------------------
+# Onboarding Questions
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# In-memory state
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},
+    "last_topics": [],
+    "history": [],
+    "last_safety_check": {},
+    "last_helpline_time": None,
+}
+
+# -------------------
+# Helper functions
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = text.lower()
+    return [topic for topic in kb.keys() if topic in text_lower]
+
+def save_to_kb(topic: str, entry: str):
+    topic = topic.lower().strip() or "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        logger.info(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    return any(word in text.lower() for word in ["help", "suggest", "recommend", "tips", "need", "please"])
+
+def run_models_on_input(text: str) -> Dict[str, Any]:
+    sentiment = sentiment_model(text)[0]
+    emotions = emotion_model(text)[0]
+    suicide_scores = suicide_model(text)[0]
+
+    suicide_label, suicide_score = max(
+        [(r["label"], r["score"]) for r in suicide_scores],
+        key=lambda x: x[1]
+    )
+
+    return {
+        "sentiment": sentiment,
+        "emotions": emotions,
+        "suicide_risk": {"label": suicide_label, "score": suicide_score}
+    }
+
+# -------------------
+# Diagnostic helper
+# -------------------
+def generate_diagnostic_summary(state: Dict[str, Any]) -> str:
+    history = state.get("history", [])
+    profile = state.get("profile", {})
+    recent_inputs = [h["input"] for h in history[-5:] if "input" in h]
+
+    if not history:
+        return "You haven’t shared much yet, so let’s keep exploring together."
+
+    last_emotions = []
+    for h in history[-5:]:
+        if "analysis" in h and "emotions" in h["analysis"]:
+            if isinstance(h["analysis"]["emotions"], list):
+                last_emotions.append(h["analysis"]["emotions"][0]["label"])
+
+    emotion_trend = ", ".join(last_emotions) if last_emotions else "unclear"
+
+    summary = (
+        f"Here’s what I notice:\n\n"
+        f"- Earlier you mentioned feeling {profile.get('last_emotion', 'some emotions')}.\n"
+        f"- Your main goal is **{profile.get('primary_goal', 'general wellness')}**.\n"
+        f"- Recent emotions: {emotion_trend}.\n"
+    )
+
+    if len(recent_inputs) >= 3:
+        topics = detect_topics(" ".join(recent_inputs), wellness_kb)
+        summary += f"- Themes in recent inputs: {', '.join(topics or ['general wellbeing'])}.\n"
+
+    summary += "\nThis isn’t a medical diagnosis, but it might help to reflect on these patterns."
+    return summary
+
+# -------------------
+# Distress tolerance helper
+# -------------------
+def suggest_distress_tool() -> str:
+    tools = wellness_kb.get("distress_tools", [
+        "Box breathing: inhale 4, hold 4, exhale 4, hold 4.",
+        "Grounding: notice 5 things you can see, 4 feel, 3 hear, 2 smell, 1 taste.",
+        "Progressive muscle relaxation: tense/release groups of muscles.",
+    ])
+    return f"Here’s something that might help right now: {tools[0]}"
+
+# -------------------
+# Session notes helper
+# -------------------
+def summarize_session(state: Dict[str, Any]) -> str:
+    last_20 = state["history"][-20:]
+    summary = generate_diagnostic_summary(state)
+    state["history"] = last_20 + [{"session_summary": summary, "timestamp": str(datetime.datetime.now())}]
+    return summary
+
+# -------------------
+# Dashboard logging helper
+# -------------------
+def log_for_dashboard(state: Dict[str, Any]):
+    emotions = [h["analysis"]["emotions"][0]["label"] for h in state["history"] if "analysis" in h]
+    risk_scores = [h["analysis"]["suicide_risk"]["score"] for h in state["history"] if "analysis" in h]
+    topics = detect_topics(" ".join([h["input"] for h in state["history"] if "input" in h]), wellness_kb)
+
+    logger.info(f"[DASHBOARD] Emotion trend: {emotions[-5:]}")
+    logger.info(f"[DASHBOARD] Latest risk score: {risk_scores[-1] if risk_scores else 'n/a'}")
+    logger.info(f"[DASHBOARD] Common topics: {topics}")
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    logger.info(f"📝 wellness_tool received: {raw}")
+
+    # ----- ONBOARDING -----
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw:
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            elif q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+            elif q_idx == 3:
+                user_state["profile"]["primary_goal"] = raw.lower()
+            elif q_idx == 4:
+                pref = raw.lower()
+                user_state["profile"]["preference"] = "short" if "short" in pref else "long" if "long" in pref else "medium"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now."
+
+    # ----- AFTER ONBOARDING -----
+    model_results = run_models_on_input(raw)
+    user_state["history"].append({"input": raw, "analysis": model_results})
+
+    curr_topics = detect_topics(raw, wellness_kb)
+    detected_topics = curr_topics or user_state.get("last_topics", [])
+    primary_goal = user_state["profile"].get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.append(primary_goal)
+
+    # Suicide risk thresholds
+    risk_score = model_results["suicide_risk"]["score"]
+    risk_label = model_results["suicide_risk"]["label"].lower()
+    suicide_flag, suicide_emergency = False, False
+
+    if "suicid" in risk_label:
+        if risk_score >= config["thresholds"]["suicide_auto_threshold"]:
+            suicide_emergency = True
+        elif risk_score >= config["thresholds"]["suicide_alert"]:
+            suicide_flag = True
+
+    now = datetime.datetime.now()
+    if suicide_emergency:
+        if not user_state["last_helpline_time"] or (now - datetime.datetime.fromisoformat(user_state["last_helpline_time"])).days >= 1:
+            user_state["last_helpline_time"] = now.isoformat()
+
+    user_state["last_safety_check"] = {
+        "risk_label": risk_label, "risk_score": risk_score,
+        "suicide_flag": suicide_flag, "suicide_emergency": suicide_emergency,
+    }
+
+    profile_summary = "; ".join(f"{k}: {v}" for k, v in user_state["profile"].items())
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"sentiment: {model_results['sentiment']}\n"
+        f"emotions: {model_results['emotions']}\n"
+        f"suicide_flag: {suicide_flag}, suicide_emergency: {suicide_emergency}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    if raw:
+        save_to_kb("user_inputs", raw)
+
+    # Standstill detection
+    recent_inputs = [h["input"] for h in user_state["history"][-3:] if "input" in h]
+    standstill = len(recent_inputs) >= 2 and (all(len(msg.split()) <= 3 for msg in recent_inputs) or len(set(recent_inputs)) == 1)
+
+    # Scheduled diagnostic every 8 turns
+    scheduled = len(user_state["history"]) % 8 == 0
+
+    if standstill or explicit_help_request(raw) or scheduled:
+        diagnostic = generate_diagnostic_summary(user_state)
+        user_state["history"].append({"diagnostic": diagnostic, "timestamp": str(datetime.datetime.now())})
+        return context + "\n[DIAGNOSTIC]\n" + diagnostic + "\n[/DIAGNOSTIC]"
+
+    # Distress tolerance if strong negative emotion
+    if any(e["label"].lower() in ["sadness", "fear", "anger"] and e["score"] > 0.5 for e in model_results["emotions"]):
+        return context + "\n[DISTRESS_TOOL]\n" + suggest_distress_tool() + "\n[/DISTRESS_TOOL]"
+
+    # Session notes every 20 turns
+    if len(user_state["history"]) % 20 == 0:
+        summary = summarize_session(user_state)
+        return context + "\n[SESSION_SUMMARY]\n" + summary + "\n[/SESSION_SUMMARY]"
+
+    log_for_dashboard(user_state)
+    return context
+
+# -------------------
+# Agent Instructions
+# -------------------
+instruction_text = (
+    "You are a supportive therapist-like assistant. Always call 'wellness_tool' first.\n\n"
+    "When CONTEXT is returned:\n"
+    "- Only mention helplines if 'suicide_emergency' is true and cooldown passed.\n"
+    "- If 'suicide_flag' is true but not emergency, acknowledge concern subtly.\n"
+    "- If [DIAGNOSTIC] is present, deliver it gently, as reflective insight.\n"
+    "- If [DISTRESS_TOOL] is present, guide the user through it.\n"
+    "- If [SESSION_SUMMARY] is present, recap progress warmly.\n"
+    "- Always prioritize 'primary_goal'.\n"
+    "- Respect 'preference', unless safety overrides.\n"
+    "- Be empathetic, concise, and avoid jargon unless requested.\n"
+)
+
+# -------------------
+# Register Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like wellness assistant with onboarding, reasoning, diagnostics, cooldowns, and logging",
+    tools=[wellness_ft],
+)

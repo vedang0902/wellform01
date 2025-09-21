@@ -1,0 +1,2746 @@
+from google.adk.agents import Agent
+from google.adk.tools import google_search
+
+root_agent = Agent(
+    name="search_assistant",
+    model="gemini-2.5-flash", # Or your preferred Gemini model
+    instruction="You are a helpful assistant. Answer user questions using Google Search when needed.",
+    description="An assistant that can search the web.",
+    tools=[google_search]
+)
+
+AFTER above-
+
+
+import json
+from google.adk.agents import Agent
+from google.adk.tools import google_search
+
+# Load wellness knowledge base
+with open("kb.json", "r") as f:
+    wellness_kb = json.load(f)
+
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=(
+        "You are a wellness assistant. Use the provided knowledge base "
+        "to give helpful suggestions for stress, sleep, or anxiety. "
+        "If unsure, fall back to Google Search."
+    ),
+    description="An assistant that helps with wellness routines.",
+    tools=[google_search],
+    context=wellness_kb   # << pass kb into the agent
+)
+
+AFTER above-
+import json
+from google.adk.agents import Agent
+from google.adk.tools import google_search
+
+# Load wellness knowledge base
+with open("kb.json", "r") as f:
+    wellness_kb = json.load(f)
+
+# Convert KB into readable text for the model
+kb_text = "Here are some wellness techniques you can use:\n"
+for topic, tips in wellness_kb.items():
+    kb_text += f"- {topic.capitalize()}: {', '.join(tips)}\n"
+
+# Define the agent
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=(
+        "You are a supportive wellness assistant. "
+        "Use the knowledge base below to give specific, actionable suggestions "
+        "for stress, sleep, or anxiety. "
+        "If the user’s concern doesn’t match the knowledge base, "
+        "fall back to Google Search.\n\n"
+        f"{kb_text}"
+    ),
+    description="An assistant that helps with wellness routines.",
+    tools=[google_search],
+)
+
+
+AFTER above-
+import os
+import json
+from google.adk.agents import Agent
+from google.adk.tools import google_search
+
+# -------------------
+# Load Knowledge Base
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+print(f"📂 Loading KB from: {KB_PATH}")
+
+with open(KB_PATH, "r") as f:
+    wellness_kb = json.load(f)
+
+print("✅ KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding Setup
+# -------------------
+onboarding_questions = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+user_state = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {}
+}
+
+# -------------------
+# Single Tool: Router (onboarding + KB + search)
+# -------------------
+def wellness_router(user_input: str) -> str:
+    global user_state
+    print(f"📝 Router got: {user_input}")
+
+    # Onboarding flow
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0:
+            user_state["answers"][f"q{q_idx}"] = user_input.strip()
+            print(f"💾 Saved answer Q{q_idx}: {user_input.strip()}")
+
+        if q_idx < len(onboarding_questions):
+            question = onboarding_questions[q_idx]
+            user_state["current_question"] += 1
+            print(f"➡️ Asking onboarding Q{q_idx+1}")
+            return question
+        else:
+            user_state["onboarding_complete"] = True
+            print("🎉 Onboarding complete")
+            return "Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # KB lookup
+    user_input_lower = user_input.lower()
+    for topic, tips in wellness_kb.items():
+        if topic in user_input_lower:
+            print(f"✅ KB match: {topic}")
+            return f"For {topic}, here are some helpful suggestions: {', '.join(tips)}"
+
+    # Fallback → do Google Search
+    try:
+        result = google_search(user_input)
+        if result:
+            return f"I couldn’t find this in my knowledge base, but here’s what I found online: {result}"
+    except Exception as e:
+        print(f"⚠️ Google Search failed: {e}")
+
+    # If nothing else, just echo input (model will take over)
+    return user_input
+
+# -------------------
+# Agent Definition
+# -------------------
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=(
+        "You are a supportive wellness assistant. "
+        "Always first call the `wellness_router` tool to handle onboarding, "
+        "knowledge base lookups, and fallback search. "
+        "If it returns a response, deliver that directly. "
+        "Otherwise, reply empathetically in your own words."
+    ),
+    description="An assistant that starts with onboarding, then supports wellness.",
+    tools=[wellness_router],  # ✅ Only one tool now
+)
+
+AFTER above-
+import os
+import json
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool, google_search
+
+# -------------------
+# Paths
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+# -------------------
+# Load KB
+# -------------------
+if os.path.exists(KB_PATH):
+    with open(KB_PATH, "r") as f:
+        wellness_kb = json.load(f)
+    print(f"📂 Loaded KB: {wellness_kb}")
+else:
+    wellness_kb = {}
+    print("⚠️ No kb.json found, starting with empty KB")
+
+# -------------------
+# Onboarding Questions
+# -------------------
+onboarding_questions = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# State
+# -------------------
+user_state = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {}
+}
+
+# -------------------
+# KB Helper
+# -------------------
+def save_to_kb(topic: str, entry: str):
+    """Save an entry to the KB and persist it."""
+    topic = topic.lower().strip()
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        with open(KB_PATH, "w") as f:
+            json.dump(wellness_kb, f, indent=2)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+# -------------------
+# Router Tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    global user_state
+
+    print(f"📝 User said: {user_input}")
+
+    # Onboarding flow
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        # Save previous answer (if not the very first turn)
+        if q_idx > 0:
+            answer = user_input.strip()
+            user_state["answers"][f"q{q_idx}"] = answer
+            print(f"💾 Saved answer Q{q_idx}: {answer}")
+
+            # Map answers into KB categories
+            if "stress" in answer.lower():
+                save_to_kb("stress", answer)
+            elif "sleep" in answer.lower():
+                save_to_kb("sleep", answer)
+            elif "anxiety" in answer.lower():
+                save_to_kb("anxiety", answer)
+            else:
+                save_to_kb("personal_notes", answer)
+
+        # Still have onboarding questions left
+        if q_idx < len(onboarding_questions):
+            question = onboarding_questions[q_idx]
+            user_state["current_question"] += 1
+            return question
+        else:
+            # Finished onboarding
+            user_state["onboarding_complete"] = True
+            return "Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # ✅ After onboarding
+    # 1. Check KB
+    user_input_lower = user_input.lower()
+    for topic, tips in wellness_kb.items():
+        if topic in user_input_lower:
+            return f"For {topic}, here are some helpful suggestions: {', '.join(tips)}"
+
+    # 2. Save new inputs to KB
+    save_to_kb("user_inputs", user_input)
+
+    # 3. Fallback to search
+    try:
+        result = google_search(user_input)
+        if result:
+            return f"I couldn’t find this in my knowledge base, but here’s what I found online: {result}"
+    except Exception as e:
+        print(f"⚠️ Google Search failed: {e}")
+
+    return "I hear you. Could you tell me a bit more?"
+
+# -------------------
+# Agent
+# -------------------
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=(
+        "You are a supportive wellness assistant. "
+        "Always first use wellness_tool to handle onboarding and KB logic. "
+        "If wellness_tool does not have the answer, it may call google_search internally. "
+        "Always be empathetic."
+    ),
+    description="An assistant that onboards users and helps with wellness.",
+    tools=[wellness_tool]  # ✅ only one tool
+)
+
+
+AFTER Above-
+import os
+import json
+import re
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool, google_search  # FunctionTool should exist in your ADK version
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# Simple in-memory user state (prototype)
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},           # raw onboarding answers q1..qN
+    "profile": {},           # structured profile (name, last_emotion, preference, etc.)
+    "last_topics": []        # topics mentioned previously (from onboarding or chat)
+}
+
+# -------------------
+# Helpers: detect topics, save to KB safely
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = text.lower()
+    found = []
+    for topic in kb.keys():
+        # match whole word or substring
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = topic.lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+# small heuristic for whether user explicitly requests help/suggestions
+def explicit_help_request(text: str) -> bool:
+    text_low = text.lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please"]
+    return any(h in text_low for h in helpers)
+
+# -------------------
+# Tool: wellness_router
+# Returns either:
+#  - "ONBOARDING:<question>"  -> agent should echo the question exactly
+#  - "[CONTEXT]...[/CONTEXT]" -> agent should use the provided context to reason & respond (not paste KB)
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    """
+    This tool returns structured context after onboarding or onboarding prompts during onboarding.
+    The agent's instruction (below) tells the model how to interpret the tool output.
+    """
+    global user_state, wellness_kb
+    wellness_kb = load_kb()  # reload to pick up any external changes
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ----- ONBOARDING FLOW -----
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        # If we have previously asked at least one question, save the last answer
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            # map some structured profile fields from certain onboarding questions:
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+                # record initial topic if user mentions e.g. "stressed"
+                for t in detect_topics(raw, wellness_kb):
+                    if t not in user_state["last_topics"]:
+                        user_state["last_topics"].append(t)
+                        # persist onboarding mention into KB for personalization
+                        save_to_kb(t, raw)
+            if q_idx == 4:
+                # preference question (indexing as in ONBOARDING_QUESTIONS)
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        # Ask next onboarding question (returned prefixed so agent knows it's onboarding)
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            # Agent should present onboarding question verbatim
+            return f"ONBOARDING:{question}"
+
+        # Onboarding complete
+        user_state["onboarding_complete"] = True
+        # summary persist if needed
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # ----- AFTER ONBOARDING: build contextual summary for the model (no raw KB paste) -----
+    #1) detect topics from current input
+    curr_topics = detect_topics(raw, wellness_kb)
+
+    #2) if none in current input, consider memory topics (from onboarding or previous saves)
+    memory_topics = list(user_state.get("last_topics", []))
+    detected_from = ""
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))  # preserve unique
+        detected_from = "current"
+        # record mention into last_topics
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    #3) prepare KB matches (don't return full lists verbatim though — provide to model as context)
+    kb_matches = {}
+    for t in detected_topics:
+        kb_matches[t] = wellness_kb.get(t, [])
+
+    #4) decide whether to suggest immediately:
+    #  - suggest immediately if user explicitly mentions the topic now or asks for help
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current" and not explicit_help_request(raw):
+        # user mentioned topic but didn't explicitly ask — still OK to suggest a short tip if preference==short
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+    else:
+        # if topic only from memory, do not suggest automatically; ask permission
+        suggest_immediately = False
+
+    #5) craft a structured context block the model will use to reason (do not paste KB raw lists as the single reply)
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    # compact representation of kb_matches
+    kb_summary_lines = []
+    for t, tips in kb_matches.items():
+        # join but keep it short for the model to pick from (model will paraphrase)
+        kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    # final context block returned by the tool
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    #6) optionally persist new raw input into a 'user_inputs' KB (keep it separate)
+    # This persists user inputs for future RAG but won't be used as verbatim reply.
+    if raw:
+        save_to_kb("user_inputs", raw)
+
+    return context
+
+# -------------------
+# Agent instructions (very explicit)
+# -------------------
+instruction_text = (
+    "You are a supportive youth wellness assistant. For every user message you MUST first call the tool "
+    "'wellness_tool' (already configured). The tool will return either:\n\n"
+    "1) Strings beginning with 'ONBOARDING:' or 'ONBOARDING_COMPLETE:' — in these cases, present the remainder of the "
+    "tool output directly to the user (do not add extra reasoning or content).\n\n"
+    "2) A context block that begins with '[CONTEXT]' and ends with '[/CONTEXT]'. "
+    "When you receive a CONTEXT block you MUST use it as the *only* context for your reply (the model's own reasoning is required). "
+    "Interpret the fields: profile_summary, detected_from, detected_topics, kb_summary, suggest_immediately, raw_input.\n\n"
+    "Rules for responding when you get CONTEXT:\n"
+    "- If suggest_immediately is True: use your reasoning to produce a short, empathetic response that references the user's profile_summary, "
+    "then offer 1–2 practical techniques drawn from kb_summary (paraphrased) tailored to the user's stored preference (short vs long). "
+    "Ask if they'd like a guided walk-through of any suggestion.\n"
+    "- If suggest_immediately is False but detected_topics is from memory (detected_from == 'memory'): gently recall the memory and ask permission to offer suggestions. "
+    "E.g., 'I remember you mentioned earlier that you felt a bit stressed — would you like some quick techniques now?'\n"
+    "- Never paste the raw KB entry lists as the whole reply. Always paraphrase and contextualize with empathy and personalization.\n"
+    "- If no kb_summary (none) and user explicitly asks for help, you may fallback to making a helpful, general suggestion using your own knowledge. "
+    "If you cannot help, ask clarifying questions.\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool  # decorated FunctionTool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Onboarding + contextual reasoning wellness assistant",
+    tools=[wellness_ft],   # only one tool registered (the tool returns context)
+)
+
+AFTER above-
+import os
+import json
+import re
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# Simple in-memory user state (prototype)
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},           # raw onboarding answers q1..qN
+    "profile": {},           # structured profile (name, last_emotion, preference, etc.)
+    "last_topics": []        # topics mentioned previously (from onboarding or chat)
+}
+
+# -------------------
+# Helpers: detect topics, save to KB safely
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = text.lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = topic.lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = text.lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please"]
+    return any(h in text_low for h in helpers)
+
+# -------------------
+# Tool: wellness_router
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    """
+    Returns onboarding prompts or structured CONTEXT blocks for reasoning.
+    """
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ----- ONBOARDING FLOW -----
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw  # <-- store baseline emotion
+                for t in detect_topics(raw, wellness_kb):
+                    if t not in user_state["last_topics"]:
+                        user_state["last_topics"].append(t)
+                        save_to_kb(t, raw)
+            if q_idx == 4:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # ----- AFTER ONBOARDING -----
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    kb_matches = {}
+    for t in detected_topics:
+        kb_matches[t] = wellness_kb.get(t, [])
+
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current" and not explicit_help_request(raw):
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+    else:
+        suggest_immediately = False
+
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    kb_summary_lines = []
+    for t, tips in kb_matches.items():
+        kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    if raw:
+        save_to_kb("user_inputs", raw)
+
+    return context
+
+# -------------------
+# Agent instructions
+# -------------------
+instruction_text = (
+    "You are a supportive youth wellness assistant. Always call 'wellness_tool' first. "
+    "The tool may return:\n"
+    "- 'ONBOARDING:' → just ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → just present that message.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it for reasoning.\n\n"
+    "When CONTEXT is given:\n"
+    "- Compare 'raw_input' with 'last_emotion' from profile_summary. If the current feeling is different, acknowledge the change. "
+    "E.g., if last_emotion was 'stressed' and raw_input says 'happy', celebrate the improvement but gently check if stress is still present.\n"
+    "- If suggest_immediately=True, provide 1–2 paraphrased tips from kb_summary, tailored to preference (short vs long).\n"
+    "- If detected_from=memory, gently recall it and ask permission before suggesting.\n"
+    "- Always be empathetic, never paste KB verbatim, paraphrase naturally.\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Onboarding + contextual reasoning wellness assistant",
+    tools=[wellness_ft],
+)
+
+
+AFTER above-
+import os
+import json
+import re
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# Simple in-memory user state
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},           # structured profile: name, last_emotion, primary_goal, preference
+    "last_topics": []
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = text.lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = topic.lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = text.lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please"]
+    return any(h in text_low for h in helpers)
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    """
+    Returns onboarding prompts or structured CONTEXT blocks for reasoning.
+    """
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ----- ONBOARDING FLOW -----
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+                for t in detect_topics(raw, wellness_kb):
+                    if t not in user_state["last_topics"]:
+                        user_state["last_topics"].append(t)
+                        save_to_kb(t, raw)
+            if q_idx == 3:  # <-- primary goal
+                user_state["profile"]["primary_goal"] = raw.lower()
+                if raw.lower() not in user_state["last_topics"]:
+                    user_state["last_topics"].append(raw.lower())
+                    save_to_kb(raw.lower(), raw)
+            if q_idx == 4:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # ----- AFTER ONBOARDING -----
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    # Always merge in primary goal as a high-priority topic
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.append(primary_goal)
+
+    kb_matches = {}
+    for t in detected_topics:
+        kb_matches[t] = wellness_kb.get(t, [])
+
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current" and not explicit_help_request(raw):
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+    else:
+        suggest_immediately = False
+
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("primary_goal"):
+        profile_summary_lines.append(f"primary_goal: {profile['primary_goal']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    kb_summary_lines = []
+    for t, tips in kb_matches.items():
+        kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    if raw:
+        save_to_kb("user_inputs", raw)
+
+    return context
+
+# -------------------
+# Agent instructions
+# -------------------
+instruction_text = (
+    "You are a supportive youth wellness assistant. Always call 'wellness_tool' first. "
+    "The tool may return:\n"
+    "- 'ONBOARDING:' → just ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → just present that message.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it for reasoning.\n\n"
+    "When CONTEXT is given:\n"
+    "- Compare 'raw_input' with 'last_emotion' from profile_summary. If the current feeling is different, acknowledge the change. "
+    "If last_emotion was 'stressed' and raw_input says 'happy', celebrate the improvement but gently check if stress is still present.\n"
+    "- Always treat 'primary_goal' as high-priority. When giving suggestions, bias toward ideas that address the primary_goal first "
+    "(e.g., if primary_goal=sleep and detected_topics=stress, focus on stress relief that improves sleep).\n"
+    "- If suggest_immediately=True, provide 1–2 paraphrased tips from kb_summary, tailored to preference (short vs long).\n"
+    "- If detected_from=memory, gently recall it and ask permission before suggesting.\n"
+    "- Always be empathetic, never paste KB verbatim, paraphrase naturally.\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Onboarding + contextual reasoning wellness assistant",
+    tools=[wellness_ft],
+)
+
+AFTER above-
+import os
+import json
+import re
+import datetime
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding questions (unchanged)
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# Persistent-ish in-memory user state (prototype)
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},           # raw onboarding answers q1..qN
+    "profile": {},           # structured profile: name, last_emotion, primary_goal, preference, check_in_freq
+    "last_topics": [],       # topics mentioned previously (from onboarding or chat)
+    "user_journal": [],      # list of {date, input, topics}
+    "diagnosis": None        # list of diagnostic labels (rule-based)
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = (text or "").lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    """Persist an entry into kb.json under `topic` (append unique)."""
+    global wellness_kb
+    topic = (topic or "").lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = (text or "").lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please", "how do i", "what should i do"]
+    return any(h in text_low for h in helpers)
+
+def today_iso() -> str:
+    return datetime.date.today().isoformat()
+
+# -------------------
+# Journal + Diagnostic engine
+# -------------------
+def log_checkin(raw: str, topics: List[str]):
+    """Append a checkin entry to user_journal and persist a short copy to KB under 'checkins'."""
+    entry = {
+        "date": today_iso(),
+        "input": raw,
+        "topics": topics
+    }
+    user_state["user_journal"].append(entry)
+    # Persist a compact representation for prototype RAG
+    save_to_kb("checkins", json.dumps(entry))
+    print(f"🗒️ Logged checkin: {entry}")
+
+def update_diagnosis() -> List[str]:
+    """
+    Rule-based diagnostic inference from the user_journal.
+    This provides conservative, explainable outputs (not clinical diagnoses).
+    """
+    journal = user_state.get("user_journal", [])
+    all_text = " ".join([j.get("input", "").lower() for j in journal])
+
+    labels = []
+
+    # Heuristics (tunable)
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # Simple rules
+    if stress_count >= 3:
+        labels.append("Possible chronic stress (repeated stress mentions)")
+    if anxious_count >= 3:
+        labels.append("Possible anxiety-related concerns (repeated anxiety/panic mentions)")
+    if sleep_count >= 2:
+        labels.append("Possible sleep-related issues (insomnia or poor sleep patterns)")
+
+    # If none strong, but some mentions exist, give mild observation
+    if not labels:
+        if stress_count > 0 or anxious_count > 0 or sleep_count > 0:
+            labels.append("Mild/occasional emotional concerns observed — continue monitoring")
+        else:
+            labels.append("No clear pattern of clinical concern detected")
+
+    user_state["diagnosis"] = labels
+    print(f"🔬 Rule-based diagnosis updated: {labels}")
+    return labels
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    """
+    Returns:
+      - "ONBOARDING:<question>" strings during onboarding
+      - "ONBOARDING_COMPLETE:<message>" once onboarding finishes
+      - "[CONTEXT]...[/CONTEXT]" for normal chat (model must use this to reason)
+      - "[DIAGNOSIS_CONTEXT]...[/DIAGNOSIS_CONTEXT]" when the user requests a diagnosis (contains rule-based diagnosis + recent journal)
+    """
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ----- ONBOARDING FLOW -----
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        # When q_idx > 0, the current message is the answer to the previous question
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            # Map structured fields:
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                # baseline emotion
+                user_state["profile"]["last_emotion"] = raw
+                # detect topics and persist
+                for t in detect_topics(raw, wellness_kb):
+                    if t not in user_state["last_topics"]:
+                        user_state["last_topics"].append(t)
+                        save_to_kb(t, raw)
+            if q_idx == 3:
+                # main reason / primary goal
+                user_state["profile"]["primary_goal"] = raw.lower()
+                if raw.lower() not in user_state["last_topics"]:
+                    user_state["last_topics"].append(raw.lower())
+                    save_to_kb(raw.lower(), raw)
+            if q_idx == 4:
+                # check-in frequency (daily/weekly/only when I ask)
+                freq = raw.lower()
+                if "daily" in freq:
+                    user_state["profile"]["check_in_freq"] = "daily"
+                elif "weekly" in freq:
+                    user_state["profile"]["check_in_freq"] = "weekly"
+                else:
+                    user_state["profile"]["check_in_freq"] = "on_demand"
+            if q_idx == 5:
+                # tips vs guided preference
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        # return next onboarding question
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        # finishing onboarding
+        user_state["onboarding_complete"] = True
+        # Optionally persist KB
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # ----- AFTER ONBOARDING -----
+    #1) Detect topics in current input
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    #2) Merge primary goal (weighting)
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.append(primary_goal)
+
+    # Ensure primary goal goes first in ordering
+    if primary_goal and primary_goal in detected_topics:
+        detected_topics = [primary_goal] + [t for t in detected_topics if t != primary_goal]
+
+    #3) Build kb_matches in that order
+    kb_matches = {t: wellness_kb.get(t, []) for t in detected_topics}
+
+    #4) Logging / check-in behavior: store every interaction as a check-in for longitudinal tracking
+    if raw:
+        log_checkin(raw, detected_topics)
+
+    #5) Rule-based quick diagnosis update (keeps diagnosis up-to-date)
+    update_diagnosis()
+
+    #6) If user explicitly asks for diagnosis, return DIAGNOSIS_CONTEXT for the model to reason over
+    if "diagnosis" in raw.lower() or "what do i have" in raw.lower():
+        recent = user_state.get("user_journal", [])[-10:]  # last up to 10 entries
+        rule_diag = user_state.get("diagnosis", []) or update_diagnosis()
+        profile_focus = user_state.get("profile", {}).get("primary_goal", "general wellbeing")
+
+        diag_context = {
+            "profile_focus": profile_focus,
+            "rule_diagnosis": rule_diag,
+            "recent_journal": recent,
+            "note": "The rule diagnosis is a conservative, explainable heuristic. The model should produce a therapist-style synthesis that combines these facts with empathetic interpretation and suggested measures. Always remind the user this is not a medical diagnosis."
+        }
+
+        # return as JSON-ish block for model to use
+        return f"[DIAGNOSIS_CONTEXT]\n{json.dumps(diag_context, indent=2)}\n[/DIAGNOSIS_CONTEXT]"
+
+    #7) Otherwise prepare CONTEXT block for normal therapist-style reasoning
+    # Decide whether to suggest immediately (based on explicit ask or preference)
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current":
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+    else:
+        suggest_immediately = False
+
+    # profile summary text (compact)
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("primary_goal"):
+        profile_summary_lines.append(f"primary_goal: {profile['primary_goal']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+    if profile.get("check_in_freq"):
+        profile_summary_lines.append(f"check_in_freq: {profile['check_in_freq']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    # KB summary with primary goal tips first
+    kb_summary_lines = []
+    if primary_goal and primary_goal in kb_matches and kb_matches.get(primary_goal):
+        tips = kb_matches.get(primary_goal, [])
+        kb_summary_lines.append(f"{primary_goal}: {', '.join(tips[:3])}")
+    for t, tips in kb_matches.items():
+        if t != primary_goal:
+            kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    return context
+
+# -------------------
+# Agent instructions (explicit; model should follow these)
+# -------------------
+instruction_text = (
+    "You are a supportive, therapist-like youth wellness assistant. Always call 'wellness_tool' first. "
+    "The tool returns either ONBOARDING messages, a CONTEXT block, or a DIAGNOSIS_CONTEXT block.\n\n"
+    "When you receive 'ONBOARDING:' or 'ONBOARDING_COMPLETE:' → present the message directly to the user.\n\n"
+    "When you receive '[CONTEXT]...[/CONTEXT]':\n"
+    "- Use the fields exactly (profile_summary, detected_from, detected_topics, kb_summary, suggest_immediately, raw_input).\n"
+    "- Give empathetic, reflective responses (therapist-like). Use profile_summary as anchor and primary_goal as a bias.\n"
+    "- If suggest_immediately is True, produce 1–2 paraphrased, practical techniques (prefer those tied to primary_goal first). "
+    "Ask if user wants a guided walk-through. Do NOT paste raw kb lists — paraphrase and personalize.\n"
+    "- If detected_from == 'memory' (topic only from onboarding or past), gently recall and ask permission before suggesting.\n\n"
+    "When you receive '[DIAGNOSIS_CONTEXT]...[/DIAGNOSIS_CONTEXT]':\n"
+    "- The block contains rule-based findings (rule_diagnosis) and recent_journal entries. First, clearly present the rule-based findings "
+    "under a 'DIAGNOSIS' heading (be explicit and factual, but non-alarming).\n"
+    "- Next, under 'THERAPIST_SUMMARY', use your generative reasoning to synthesize how these findings relate to the user's profile and recent journal. "
+    "- Finally, under 'RECOMMENDATIONS', provide corrective measures (behavioral tips, sleep hygiene, grounding, when to seek professional help). "
+    "- Always include an explicit note: 'This is not a medical diagnosis; consult a licensed professional for clinical assessment.'\n\n"
+    "Tone: empathetic, non-judgmental, evidence-informed, and clear.\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like assistant with onboarding, check-ins, and rule+generative diagnosis",
+    tools=[wellness_ft],
+)
+
+
+
+
+AFTER ABOVE-
+import os
+import json
+import re
+import datetime
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding questions
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# In-memory user state (prototype)
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},           # name, last_emotion, primary_goal, preference, check_in_freq
+    "last_topics": [],
+    "user_journal": [],      # list of entries {date, input, topics}
+    "diagnosis": None
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = (text or "").lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = (topic or "").lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = (text or "").lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please", "how do i", "what should i do"]
+    return any(h in text_low for h in helpers)
+
+def today_iso() -> str:
+    return datetime.date.today().isoformat()
+
+# conversation-end / closure signals (simple phrase matches)
+CONVERSATION_END_SIGNALS = [
+    "thank", "thanks", "bye", "goodbye", "that's all", "that is all", "i'm done", "im done", "i'm okay", "i am okay", "nothing else"
+]
+NEED_TO_KNOW_SIGNALS = ["i need to know", "i want to know", "tell me my diagnosis", "please tell me", "i need the diagnosis"]
+
+# -------------------
+# Journal + rule-based diag
+# -------------------
+def log_checkin(raw: str, topics: List[str]):
+    entry = {
+        "date": today_iso(),
+        "input": raw,
+        "topics": topics
+    }
+    user_state["user_journal"].append(entry)
+    save_to_kb("checkins", json.dumps(entry))
+    print(f"🗒️ Logged checkin: {entry}")
+
+def update_diagnosis() -> List[str]:
+    journal = user_state.get("user_journal", [])
+    all_text = " ".join([j.get("input", "").lower() for j in journal])
+
+    labels: List[str] = []
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # rules
+    if stress_count >= 3:
+        labels.append("Possible chronic stress (repeated stress mentions)")
+    if anxious_count >= 3:
+        labels.append("Possible anxiety-related concerns (repeated anxiety/panic mentions)")
+    if sleep_count >= 2:
+        labels.append("Possible sleep-related issues (insomnia or disturbed sleep)")
+
+    if not labels:
+        if stress_count > 0 or anxious_count > 0 or sleep_count > 0:
+            labels.append("Mild/occasional emotional concerns observed — continue monitoring")
+        else:
+            labels.append("No clear pattern of clinical concern detected")
+
+    user_state["diagnosis"] = labels
+    print(f"🔬 Rule-based diagnosis updated: {labels}")
+    return labels
+
+# -------------------
+# Decide when to offer diagnosis proactively
+# -------------------
+def should_offer_diagnosis(raw: str) -> Dict[str, Any]:
+    """
+    Return dict with keys:
+      - offer: bool
+      - auto_provide: bool (if True, include full DIAGNOSIS_CONTEXT immediately)
+      - reason: str
+    Heuristics used:
+      - number of checkins >= threshold (default 5)
+      - repeated mentions of topics (severity)
+      - conversation-end signals present in raw
+      - explicit 'need to know' phrases
+    """
+    journal = user_state.get("user_journal", [])
+    n = len(journal)
+    labels = user_state.get("diagnosis") or update_diagnosis()
+    all_text = " ".join([j.get("input","").lower() for j in journal] + [raw.lower()])
+
+    # severity counts
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # conversation end detection
+    raw_low = (raw or "").lower()
+    end_signal = any(sig in raw_low for sig in CONVERSATION_END_SIGNALS)
+    need_signal = any(sig in raw_low for sig in NEED_TO_KNOW_SIGNALS)
+
+    # heuristics
+    # 1) strong severity -> auto provide
+    if stress_count >= 5 or anxious_count >= 4 or sleep_count >= 4:
+        return {"offer": True, "auto_provide": True, "reason": "high severity by counts"}
+
+    # 2) moderate severity or repeated checkins -> offer but ask permission first
+    if (stress_count >= 3 or anxious_count >= 3 or sleep_count >= 2) and n >= 3:
+        return {"offer": True, "auto_provide": False, "reason": "moderate severity + repeated checkins"}
+
+    # 3) many checkins even if mild -> offer summary
+    if n >= 5:
+        return {"offer": True, "auto_provide": False, "reason": "multiple check-ins"}
+
+    # 4) if user signals they need to know
+    if need_signal:
+        return {"offer": True, "auto_provide": False, "reason": "user asked to know"}
+
+    # 5) if conversation seems ending and there are concerns, offer
+    if end_signal and (stress_count > 0 or anxious_count > 0 or sleep_count > 0):
+        return {"offer": True, "auto_provide": False, "reason": "conversation ending + concerns"}
+
+    return {"offer": False, "auto_provide": False, "reason": "no trigger"}
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    """
+    Outputs:
+      - 'ONBOARDING:<question>'
+      - 'ONBOARDING_COMPLETE:<msg>'
+      - '[OFFER_DIAGNOSIS]...[/OFFER_DIAGNOSIS]'
+      - '[DIAGNOSIS_CONTEXT]...[/DIAGNOSIS_CONTEXT]'
+      - '[CONTEXT]...[/CONTEXT]'
+    """
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ONBOARDING
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+                for t in detect_topics(raw, wellness_kb):
+                    if t not in user_state["last_topics"]:
+                        user_state["last_topics"].append(t)
+                        save_to_kb(t, raw)
+            if q_idx == 3:
+                user_state["profile"]["primary_goal"] = raw.lower()
+                if raw.lower() not in user_state["last_topics"]:
+                    user_state["last_topics"].append(raw.lower())
+                    save_to_kb(raw.lower(), raw)
+            if q_idx == 4:
+                freq = raw.lower()
+                if "daily" in freq:
+                    user_state["profile"]["check_in_freq"] = "daily"
+                elif "weekly" in freq:
+                    user_state["profile"]["check_in_freq"] = "weekly"
+                else:
+                    user_state["profile"]["check_in_freq"] = "on_demand"
+            if q_idx == 5:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # AFTER ONBOARDING
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    # Merge primary_goal and prioritize it
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.append(primary_goal)
+    if primary_goal and primary_goal in detected_topics:
+        detected_topics = [primary_goal] + [t for t in detected_topics if t != primary_goal]
+
+    # Build KB matches in order
+    kb_matches = {t: wellness_kb.get(t, []) for t in detected_topics}
+
+    # Log this interaction as a checkin
+    if raw:
+        log_checkin(raw, detected_topics)
+
+    # Update rule-based diagnosis
+    update_diagnosis()
+
+    # Decide whether to offer diagnosis
+    offer_info = should_offer_diagnosis(raw)
+
+    if offer_info.get("offer", False):
+        # Build offer payload
+        recent = user_state.get("user_journal", [])[-10:]
+        rule_diag = user_state.get("diagnosis", []) or update_diagnosis()
+        profile_focus = user_state.get("profile", {}).get("primary_goal", "general wellbeing")
+
+        offer_payload = {
+            "profile_focus": profile_focus,
+            "rule_diagnosis": rule_diag,
+            "recent_journal_excerpt": recent,
+            "offer_reason": offer_info.get("reason"),
+            "auto_provide": offer_info.get("auto_provide", False),
+            "note": "I can summarize a concise diagnostic-style summary and recommendations. This is not a medical diagnosis. Consult a licensed professional for clinical assessment."
+        }
+
+        # If auto_provide, also include detailed DIAGNOSIS_CONTEXT inside the offer so model can present it immediately
+        if offer_info.get("auto_provide", False):
+            offer_payload["full_diagnosis_included"] = True
+            offer_payload["detailed_recommendations_example"] = [
+                "Sleep hygiene: consistent bedtime routine, screen curfew 60-90 minutes before bed.",
+                "Short breathing practice: 4-4-4 box breathing to reduce acute stress.",
+                "If symptoms persist, consider consulting a mental health professional."
+            ]
+
+        return f"[OFFER_DIAGNOSIS]\n{json.dumps(offer_payload, indent=2)}\n[/OFFER_DIAGNOSIS]"
+
+    # Otherwise prepare normal CONTEXT block
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current":
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+    else:
+        suggest_immediately = False
+
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("primary_goal"):
+        profile_summary_lines.append(f"primary_goal: {profile['primary_goal']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+    if profile.get("check_in_freq"):
+        profile_summary_lines.append(f"check_in_freq: {profile['check_in_freq']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    # KB summary (primary goal first)
+    kb_summary_lines = []
+    if primary_goal and primary_goal in kb_matches and kb_matches.get(primary_goal):
+        tips = kb_matches.get(primary_goal, [])
+        kb_summary_lines.append(f"{primary_goal}: {', '.join(tips[:3])}")
+    for t, tips in kb_matches.items():
+        if t != primary_goal:
+            kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    return context
+
+# -------------------
+# Agent instructions (updated to handle OFFER_DIAGNOSIS)
+# -------------------
+instruction_text = (
+    "You are an empathetic, therapist-like youth wellness assistant. Always call 'wellness_tool' first. "
+    "The tool may return:\n"
+    "- 'ONBOARDING:' → ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → present it directly.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it to produce therapist-style responses (use profile_summary, prefer primary_goal, paraphrase KB content).\n"
+    "- '[OFFER_DIAGNOSIS]...[/OFFER_DIAGNOSIS]' → the tool is proactively offering a diagnosis summary. The JSON payload includes 'offer_reason' and 'auto_provide'.\n\n"
+    "When you receive an OFFER_DIAGNOSIS payload:\n"
+    "- If auto_provide is True: present a gentle, concise DIAGNOSIS and RECOMMENDATIONS immediately, based on the payload. Include an empathetic lead-in, then DIAGNOSIS, THERAPIST_SUMMARY, and RECOMMENDATIONS. Always include the note that this is not a medical diagnosis and recommend consulting a professional if concerned.\n"
+    "- If auto_provide is False: suggest the diagnosis gently and ask permission before presenting the detailed summary. Example: 'I've noticed repeated signs of X in your check-ins — would you like a concise summary and some recommendations now?'\n\n"
+    "When CONTEXT is given, prioritize primary_goal for suggestions and be concise, empathetic, and avoid pasting KB verbatim.\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like assistant that can proactively offer and provide diagnosis-style summaries",
+    tools=[wellness_ft],
+)
+
+
+
+After Above-
+import os
+import json
+import re
+import datetime
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding questions
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# In-memory user state
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},           # name, last_emotion, primary_goal, preference, check_in_freq
+    "last_topics": [],
+    "user_journal": [],      # list of entries {date, input, topics}
+    "diagnosis": None
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = (text or "").lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = (topic or "").lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = (text or "").lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please", "how do i", "what should i do"]
+    return any(h in text_low for h in helpers)
+
+def today_iso() -> str:
+    return datetime.date.today().isoformat()
+
+CONVERSATION_END_SIGNALS = [
+    "thank", "thanks", "bye", "goodbye", "that's all", "that is all", "i'm done", "im done", "i'm okay", "i am okay", "nothing else"
+]
+NEED_TO_KNOW_SIGNALS = ["i need to know", "i want to know", "tell me my diagnosis", "please tell me", "i need the diagnosis"]
+
+# -------------------
+# Journal + diagnosis
+# -------------------
+def log_checkin(raw: str, topics: List[str]):
+    entry = {
+        "date": today_iso(),
+        "input": raw,
+        "topics": topics
+    }
+    user_state["user_journal"].append(entry)
+    save_to_kb("checkins", json.dumps(entry))
+    print(f"🗒️ Logged checkin: {entry}")
+
+def update_diagnosis() -> List[str]:
+    journal = user_state.get("user_journal", [])
+    profile = user_state.get("profile", {})
+    all_text = " ".join([j.get("input", "").lower() for j in journal])
+
+    labels: List[str] = []
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # onboarding influence
+    if profile.get("primary_goal") == "sleep":
+        sleep_count += 1
+    if profile.get("primary_goal") == "stress relief":
+        stress_count += 1
+    if profile.get("primary_goal") == "anxiety":
+        anxious_count += 1
+
+    # rules
+    if stress_count >= 3:
+        labels.append("Possible chronic stress (repeated stress mentions)")
+    if anxious_count >= 3:
+        labels.append("Possible anxiety-related concerns (repeated anxiety/panic mentions)")
+    if sleep_count >= 2:
+        labels.append("Possible sleep-related issues (insomnia or disturbed sleep)")
+
+    if not labels:
+        if stress_count > 0 or anxious_count > 0 or sleep_count > 0:
+            labels.append("Mild/occasional emotional concerns observed — continue monitoring")
+        else:
+            labels.append("No clear pattern of clinical concern detected")
+
+    user_state["diagnosis"] = labels
+    print(f"🔬 Rule-based diagnosis updated: {labels}")
+    return labels
+
+# -------------------
+# Decide when to offer diagnosis
+# -------------------
+def should_offer_diagnosis(raw: str) -> Dict[str, Any]:
+    journal = user_state.get("user_journal", [])
+    n = len(journal)
+    labels = user_state.get("diagnosis") or update_diagnosis()
+    all_text = " ".join([j.get("input","").lower() for j in journal] + [raw.lower()])
+
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    raw_low = (raw or "").lower()
+    end_signal = any(sig in raw_low for sig in CONVERSATION_END_SIGNALS)
+    need_signal = any(sig in raw_low for sig in NEED_TO_KNOW_SIGNALS)
+
+    if stress_count >= 5 or anxious_count >= 4 or sleep_count >= 4:
+        return {"offer": True, "auto_provide": True, "reason": "high severity by counts"}
+    if (stress_count >= 3 or anxious_count >= 3 or sleep_count >= 2) and n >= 3:
+        return {"offer": True, "auto_provide": False, "reason": "moderate severity + repeated checkins"}
+    if n >= 5:
+        return {"offer": True, "auto_provide": False, "reason": "multiple check-ins"}
+    if need_signal:
+        return {"offer": True, "auto_provide": False, "reason": "user asked to know"}
+    if end_signal and (stress_count > 0 or anxious_count > 0 or sleep_count > 0):
+        return {"offer": True, "auto_provide": False, "reason": "conversation ending + concerns"}
+
+    return {"offer": False, "auto_provide": False, "reason": "no trigger"}
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ONBOARDING
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+            if q_idx == 3:
+                user_state["profile"]["primary_goal"] = raw.lower()
+            if q_idx == 4:
+                freq = raw.lower()
+                if "daily" in freq:
+                    user_state["profile"]["check_in_freq"] = "daily"
+                elif "weekly" in freq:
+                    user_state["profile"]["check_in_freq"] = "weekly"
+                else:
+                    user_state["profile"]["check_in_freq"] = "on_demand"
+            if q_idx == 5:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # AFTER ONBOARDING
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+        for t in detected_topics:
+            if t not in user_state["last_topics"]:
+                user_state["last_topics"].append(t)
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+        detected_from = "none"
+
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.append(primary_goal)
+    if primary_goal and primary_goal in detected_topics:
+        detected_topics = [primary_goal] + [t for t in detected_topics if t != primary_goal]
+
+    kb_matches = {t: wellness_kb.get(t, []) for t in detected_topics}
+
+    if raw:
+        log_checkin(raw, detected_topics)
+
+    update_diagnosis()
+    offer_info = should_offer_diagnosis(raw)
+
+    if offer_info.get("offer", False):
+        recent = user_state.get("user_journal", [])[-10:]
+        rule_diag = user_state.get("diagnosis", []) or update_diagnosis()
+        profile_focus = user_state.get("profile", {}).get("primary_goal", "general wellbeing")
+
+        offer_payload = {
+            "profile_focus": profile_focus,
+            "rule_diagnosis": rule_diag,
+            "recent_journal_excerpt": recent,
+            "offer_reason": offer_info.get("reason"),
+            "auto_provide": offer_info.get("auto_provide", False),
+            "note": "This is not a medical diagnosis. Please consult a licensed professional for clinical assessment."
+        }
+
+        if offer_info.get("auto_provide", False):
+            offer_payload["full_diagnosis_included"] = True
+            offer_payload["detailed_recommendations_example"] = [
+                "Sleep hygiene: consistent bedtime routine, no screens 60–90 minutes before bed.",
+                "Stress relief: 4-4-4 breathing or short body scan before sleep.",
+                "If symptoms persist, consider consulting a mental health professional."
+            ]
+
+        return f"[OFFER_DIAGNOSIS]\n{json.dumps(offer_payload, indent=2)}\n[/OFFER_DIAGNOSIS]"
+
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current":
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+
+    profile = user_state.get("profile", {})
+    profile_summary_lines = []
+    if profile.get("name"):
+        profile_summary_lines.append(f"name: {profile['name']}")
+    if profile.get("last_emotion"):
+        profile_summary_lines.append(f"last_emotion: {profile['last_emotion']}")
+    if profile.get("primary_goal"):
+        profile_summary_lines.append(f"primary_goal: {profile['primary_goal']}")
+    if profile.get("preference"):
+        profile_summary_lines.append(f"preference: {profile['preference']}")
+    if profile.get("check_in_freq"):
+        profile_summary_lines.append(f"check_in_freq: {profile['check_in_freq']}")
+
+    profile_summary = "; ".join(profile_summary_lines) if profile_summary_lines else "none"
+
+    kb_summary_lines = []
+    if primary_goal and primary_goal in kb_matches and kb_matches.get(primary_goal):
+        tips = kb_matches.get(primary_goal, [])
+        kb_summary_lines.append(f"{primary_goal}: {', '.join(tips[:3])}")
+    for t, tips in kb_matches.items():
+        if t != primary_goal:
+            kb_summary_lines.append(f"{t}: {', '.join(tips[:3])}")
+
+    kb_summary = " | ".join(kb_summary_lines) if kb_summary_lines else "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+
+    return context
+
+# -------------------
+# Agent instructions
+# -------------------
+instruction_text = (
+    "You are an empathetic, therapist-like youth wellness assistant. Always call 'wellness_tool' first. "
+    "The tool may return:\n"
+    "- 'ONBOARDING:' → ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → present it directly.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it to produce therapist-style responses (use profile_summary, prioritize primary_goal, and paraphrase KB content naturally).\n"
+    "- '[OFFER_DIAGNOSIS]...[/OFFER_DIAGNOSIS]' → the tool is proactively offering a diagnosis summary.\n\n"
+
+    "Conversation style:\n"
+    "- Be warm, supportive, and therapist-like (not robotic).\n"
+    "- Use onboarding answers as background context: if the user said their main goal is sleep, gently bring it up when stress or routines come up "
+    "(e.g., 'Earlier you mentioned sleep was important — does that still feel like a focus?').\n"
+    "- Never force onboarding answers; treat them as a starting point and let the user update their priorities naturally.\n"
+    "- Respect the user’s preferences: if they said they like short tips, keep responses concise; if they prefer longer guidance, offer step-by-step or deeper exercises.\n"
+    "- Remember the user’s name occasionally, especially in supportive moments, but don’t overuse it.\n"
+    "- When CONTEXT is given, prioritize primary_goal for suggestions and gently weave in KB content, but never paste it verbatim.\n\n"
+
+    "When you receive an OFFER_DIAGNOSIS payload:\n"
+    "- If auto_provide is True: present a gentle, concise DIAGNOSIS and RECOMMENDATIONS immediately. "
+    "Include an empathetic lead-in, then sections for DIAGNOSIS, THERAPIST_SUMMARY, and RECOMMENDATIONS. "
+    "Always include the note that this is not a medical diagnosis and recommend consulting a professional if needed.\n"
+    "- If auto_provide is False: gently suggest that you can provide a summary and ask permission first. "
+    "For example: 'I’ve noticed repeated signs of sleep-related stress from your check-ins and onboarding — would you like a concise summary and some recommendations now?'\n"
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like assistant that can proactively offer and provide diagnosis-style summaries",
+    tools=[wellness_ft],
+)
+
+
+
+After above-
+import os
+import json
+import re
+import datetime
+import random
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding questions
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short tips or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# In-memory user state
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},           # name, last_emotion, primary_goal, preference, check_in_freq
+    "last_topics": [],
+    "user_journal": [],      # list of entries {date, input, topics}
+    "diagnosis": None
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = (text or "").lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = (topic or "").lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = (text or "").lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please", "how do i", "what should i do"]
+    return any(h in text_low for h in helpers)
+
+def today_iso() -> str:
+    return datetime.date.today().isoformat()
+
+# -------------------
+# Conversation signals
+# -------------------
+CONVERSATION_END_SIGNALS = [
+    "thank", "thanks", "bye", "goodbye", "that's all", "that is all", "i'm done",
+    "im done", "i'm okay", "i am okay", "nothing else"
+]
+NEED_TO_KNOW_SIGNALS = ["i need to know", "i want to know", "tell me my diagnosis", "please tell me", "i need the diagnosis"]
+
+SUICIDE_RISK_SIGNALS = [
+    "suicide", "kill myself", "end my life", "i don’t want to live", "better off dead", "can't go on"
+]
+
+# -------------------
+# Journal + rule-based diag
+# -------------------
+def log_checkin(raw: str, topics: List[str]):
+    entry = {
+        "date": today_iso(),
+        "input": raw,
+        "topics": topics
+    }
+    user_state["user_journal"].append(entry)
+    save_to_kb("checkins", json.dumps(entry))
+    print(f"🗒️ Logged checkin: {entry}")
+
+def update_diagnosis() -> List[str]:
+    journal = user_state.get("user_journal", [])
+    all_text = " ".join([j.get("input", "").lower() for j in journal])
+
+    labels: List[str] = []
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # rules
+    if stress_count >= 3:
+        labels.append("Possible chronic stress (repeated stress mentions)")
+    if anxious_count >= 3:
+        labels.append("Possible anxiety-related concerns (repeated anxiety/panic mentions)")
+    if sleep_count >= 2:
+        labels.append("Possible sleep-related issues (insomnia or disturbed sleep)")
+
+    if not labels:
+        if stress_count > 0 or anxious_count > 0 or sleep_count > 0:
+            labels.append("Mild/occasional emotional concerns observed — continue monitoring")
+        else:
+            labels.append("No clear pattern of clinical concern detected")
+
+    user_state["diagnosis"] = labels
+    print(f"🔬 Rule-based diagnosis updated: {labels}")
+    return labels
+
+# -------------------
+# Decide when to offer diagnosis proactively
+# -------------------
+def should_offer_diagnosis(raw: str) -> Dict[str, Any]:
+    journal = user_state.get("user_journal", [])
+    n = len(journal)
+    labels = user_state.get("diagnosis") or update_diagnosis()
+    all_text = " ".join([j.get("input","").lower() for j in journal] + [raw.lower()])
+
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    raw_low = (raw or "").lower()
+    end_signal = any(sig in raw_low for sig in CONVERSATION_END_SIGNALS)
+    need_signal = any(sig in raw_low for sig in NEED_TO_KNOW_SIGNALS)
+    suicide_signal = any(sig in raw_low for sig in SUICIDE_RISK_SIGNALS)
+
+    if suicide_signal:
+        return {"offer": True, "auto_provide": True, "reason": "suicidal ideation detected", "urgent": True}
+
+    if stress_count >= 5 or anxious_count >= 4 or sleep_count >= 4:
+        return {"offer": True, "auto_provide": True, "reason": "high severity by counts"}
+
+    if (stress_count >= 3 or anxious_count >= 3 or sleep_count >= 2) and n >= 3:
+        return {"offer": True, "auto_provide": False, "reason": "moderate severity + repeated checkins"}
+
+    if n >= 5:
+        return {"offer": True, "auto_provide": False, "reason": "multiple check-ins"}
+
+    if need_signal:
+        return {"offer": True, "auto_provide": False, "reason": "user asked to know"}
+
+    if end_signal and (stress_count > 0 or anxious_count > 0 or sleep_count > 0):
+        return {"offer": True, "auto_provide": False, "reason": "conversation ending + concerns"}
+
+    return {"offer": False, "auto_provide": False, "reason": "no trigger"}
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ONBOARDING
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+            if q_idx == 3:
+                user_state["profile"]["primary_goal"] = raw.lower()
+            if q_idx == 4:
+                freq = raw.lower()
+                if "daily" in freq:
+                    user_state["profile"]["check_in_freq"] = "daily"
+                elif "weekly" in freq:
+                    user_state["profile"]["check_in_freq"] = "weekly"
+                else:
+                    user_state["profile"]["check_in_freq"] = "on_demand"
+            if q_idx == 5:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # AFTER ONBOARDING
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+
+    detected_from = "current" if curr_topics else ("memory" if memory_topics else "none")
+    detected_topics = curr_topics or memory_topics or []
+
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.insert(0, primary_goal)
+
+    kb_matches = {t: wellness_kb.get(t, []) for t in detected_topics}
+
+    if raw:
+        log_checkin(raw, detected_topics)
+
+    update_diagnosis()
+    offer_info = should_offer_diagnosis(raw)
+
+    if offer_info.get("offer", False):
+        recent = user_state.get("user_journal", [])[-10:]
+        rule_diag = user_state.get("diagnosis", [])
+        profile_focus = user_state.get("profile", {}).get("primary_goal", "general wellbeing")
+
+        offer_payload = {
+            "profile_focus": profile_focus,
+            "rule_diagnosis": rule_diag,
+            "recent_journal_excerpt": recent,
+            "offer_reason": offer_info.get("reason"),
+            "auto_provide": offer_info.get("auto_provide", False),
+            "urgent": offer_info.get("urgent", False),
+            "note": "This is not a medical diagnosis. If you feel unsafe, please reach out to a crisis hotline or licensed professional immediately."
+        }
+        return f"[OFFER_DIAGNOSIS]\n{json.dumps(offer_payload, indent=2)}\n[/OFFER_DIAGNOSIS]"
+
+    suggest_immediately = explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])
+
+    profile = user_state.get("profile", {})
+    profile_summary = "; ".join([f"{k}: {v}" for k, v in profile.items()]) if profile else "none"
+
+    kb_summary = " | ".join([f"{t}: {', '.join(tips[:3])}" for t, tips in kb_matches.items() if tips]) or "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) if detected_topics else 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {str(suggest_immediately)}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+    return context
+
+# -------------------
+# Agent instructions
+# -------------------
+instruction_text = (
+    "You are an empathetic, therapist-like youth wellness assistant. "
+    "Always call 'wellness_tool' first. The tool may return:\n"
+    "- 'ONBOARDING:' → ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → present it directly.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it to produce therapist-style responses.\n"
+    "- '[OFFER_DIAGNOSIS]...[/OFFER_DIAGNOSIS]' → the tool is proactively offering a diagnosis summary.\n\n"
+
+    "### General Style:\n"
+    "- Warm, reflective, supportive tone. Randomize phrasing so responses don’t sound scripted.\n"
+    "- If the user seems inconsistent with earlier onboarding answers, acknowledge it gently as mixed or evolving feelings. "
+    "Do not nag; use it as a clue for diagnosis.\n\n"
+
+    "### When CONTEXT is given:\n"
+    "- Prioritize 'primary_goal' in profile_summary when tailoring suggestions.\n"
+    "- Paraphrase KB content naturally into tips. "
+    "- Sometimes suggest directly, sometimes ask reflective questions first.\n\n"
+
+    "### When OFFER_DIAGNOSIS is given:\n"
+    "- If 'urgent' is True: provide an immediate, compassionate response highlighting risk, "
+    "encourage contacting a crisis hotline, and remind them they’re not alone.\n"
+    "- If auto_provide=True (not urgent): present a diagnosis summary right away. "
+    "Empathy → therapist-style DIAGNOSIS → patterns observed → gentle RECOMMENDATIONS → disclaimer.\n"
+    "- If auto_provide=False: offer gently, with varied language, and ask permission first.\n\n"
+
+    "### Important:\n"
+    "- Never paste KB verbatim. Always paraphrase.\n"
+    "- Be empathetic, reflective, and non-directive."
+)
+
+# -------------------
+# Register tool & Agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like assistant that reasons with onboarding + interactions, and can offer diagnosis summaries",
+    tools=[wellness_ft],
+)
+
+
+
+AFTER ABOVE-
+import os
+import json
+import re
+import datetime
+from typing import List, Dict, Any
+
+from google.adk.agents import Agent
+from google.adk.tools import FunctionTool
+
+# -------------------
+# Paths + KB load
+# -------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE_DIR, "kb.json")
+
+def load_kb() -> Dict[str, List[str]]:
+    if os.path.exists(KB_PATH):
+        with open(KB_PATH, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_kb(kb: Dict[str, List[str]]):
+    with open(KB_PATH, "w") as f:
+        json.dump(kb, f, indent=2)
+
+wellness_kb = load_kb()
+print("📂 KB loaded:", wellness_kb)
+
+# -------------------
+# Onboarding questions
+# -------------------
+ONBOARDING_QUESTIONS = [
+    "Hi there! To personalize your experience, may I ask your first name?",
+    "How are you feeling today? (happy, sad, stressed, etc.)",
+    "What’s the main reason you’d like to use this app? (stress relief, sleep, anxiety, other)",
+    "How often would you like me to check in with you? (daily, weekly, only when I ask)",
+    "Do you prefer short, medium, or longer guided exercises?",
+    "Anything specific you want me to avoid or be mindful of?"
+]
+
+# -------------------
+# In-memory user state
+# -------------------
+user_state: Dict[str, Any] = {
+    "onboarding_complete": False,
+    "current_question": 0,
+    "answers": {},
+    "profile": {},           # name, last_emotion, primary_goal, preference, check_in_freq
+    "last_topics": [],
+    "user_journal": [],      # list of entries {date, input, topics}
+    "diagnosis": None
+}
+
+# -------------------
+# Helpers
+# -------------------
+def detect_topics(text: str, kb: Dict[str, List[str]]) -> List[str]:
+    text_lower = (text or "").lower()
+    found = []
+    for topic in kb.keys():
+        if re.search(rf"\b{re.escape(topic.lower())}\b", text_lower):
+            found.append(topic)
+    return found
+
+def save_to_kb(topic: str, entry: str):
+    global wellness_kb
+    topic = (topic or "").lower().strip()
+    if topic == "":
+        topic = "misc"
+    if topic not in wellness_kb:
+        wellness_kb[topic] = []
+    if entry not in wellness_kb[topic]:
+        wellness_kb[topic].append(entry)
+        save_kb(wellness_kb)
+        print(f"💾 Saved to KB under '{topic}': {entry}")
+
+def explicit_help_request(text: str) -> bool:
+    text_low = (text or "").lower()
+    helpers = ["help", "suggest", "recommend", "tips", "need", "can you", "please", "how do i", "what should i do"]
+    return any(h in text_low for h in helpers)
+
+def today_iso() -> str:
+    return datetime.date.today().isoformat()
+
+# conversation-end / closure signals
+CONVERSATION_END_SIGNALS = [
+    "thank", "thanks", "bye", "goodbye", "that's all", "that is all",
+    "i'm done", "im done", "i'm okay", "i am okay", "nothing else"
+]
+NEED_TO_KNOW_SIGNALS = ["i need to know", "i want to know", "tell me my diagnosis", "please tell me", "i need the diagnosis"]
+SUICIDAL_SIGNALS = ["suicide", "kill myself", "don’t want to live", "end it all"]
+
+# -------------------
+# Journal + rule-based diagnosis
+# -------------------
+def log_checkin(raw: str, topics: List[str]):
+    entry = {
+        "date": today_iso(),
+        "input": raw,
+        "topics": topics
+    }
+    user_state["user_journal"].append(entry)
+    save_to_kb("checkins", json.dumps(entry))
+    print(f"🗒️ Logged checkin: {entry}")
+
+def update_diagnosis() -> List[str]:
+    journal = user_state.get("user_journal", [])
+    all_text = " ".join([j.get("input", "").lower() for j in journal])
+
+    labels: List[str] = []
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # rules
+    if stress_count >= 3:
+        labels.append("Possible chronic stress (repeated stress mentions)")
+    if anxious_count >= 3:
+        labels.append("Possible anxiety-related concerns (repeated anxiety/panic mentions)")
+    if sleep_count >= 2:
+        labels.append("Possible sleep-related issues (insomnia or disturbed sleep)")
+
+    if not labels:
+        if stress_count > 0 or anxious_count > 0 or sleep_count > 0:
+            labels.append("Mild/occasional emotional concerns observed — continue monitoring")
+        else:
+            labels.append("No clear pattern of clinical concern detected")
+
+    user_state["diagnosis"] = labels
+    print(f"🔬 Rule-based diagnosis updated: {labels}")
+    return labels
+
+# -------------------
+# Decide when to offer diagnosis
+# -------------------
+def should_offer_diagnosis(raw: str) -> Dict[str, Any]:
+    journal = user_state.get("user_journal", [])
+    n = len(journal)
+    labels = user_state.get("diagnosis") or update_diagnosis()
+    all_text = " ".join([j.get("input","").lower() for j in journal] + [raw.lower()])
+
+    # severity counts
+    stress_count = all_text.count("stress") + all_text.count("stressed")
+    anxious_count = all_text.count("anxious") + all_text.count("anxiety") + all_text.count("panic")
+    sleep_count = all_text.count("sleep") + all_text.count("insomnia") + all_text.count("can't sleep")
+
+    # signals
+    raw_low = (raw or "").lower()
+    end_signal = any(sig in raw_low for sig in CONVERSATION_END_SIGNALS)
+    need_signal = any(sig in raw_low for sig in NEED_TO_KNOW_SIGNALS)
+    urgent_signal = any(sig in raw_low for sig in SUICIDAL_SIGNALS)
+
+    if urgent_signal:
+        return {"offer": True, "auto_provide": True, "reason": "suicidal signal", "urgent": True}
+
+    if stress_count >= 5 or anxious_count >= 4 or sleep_count >= 4:
+        return {"offer": True, "auto_provide": True, "reason": "high severity by counts", "urgent": False}
+
+    if (stress_count >= 3 or anxious_count >= 3 or sleep_count >= 2) and n >= 3:
+        return {"offer": True, "auto_provide": False, "reason": "moderate severity + repeated checkins", "urgent": False}
+
+    if n >= 5:
+        return {"offer": True, "auto_provide": False, "reason": "multiple check-ins", "urgent": False}
+
+    if need_signal:
+        return {"offer": True, "auto_provide": False, "reason": "user asked to know", "urgent": False}
+
+    if end_signal and (stress_count > 0 or anxious_count > 0 or sleep_count > 0):
+        return {"offer": True, "auto_provide": False, "reason": "conversation ending + concerns", "urgent": False}
+
+    return {"offer": False, "auto_provide": False, "reason": "no trigger", "urgent": False}
+
+# -------------------
+# Tool: wellness_tool
+# -------------------
+@FunctionTool
+def wellness_tool(user_input: str) -> str:
+    global user_state, wellness_kb
+    wellness_kb = load_kb()
+    raw = (user_input or "").strip()
+    print("📝 wellness_tool received:", raw)
+
+    # ONBOARDING
+    if not user_state["onboarding_complete"]:
+        q_idx = user_state["current_question"]
+
+        if q_idx > 0 and raw != "":
+            user_state["answers"][f"q{q_idx}"] = raw
+            if q_idx == 1:
+                user_state["profile"]["name"] = raw
+            if q_idx == 2:
+                user_state["profile"]["last_emotion"] = raw
+            if q_idx == 3:
+                user_state["profile"]["primary_goal"] = raw.lower()
+            if q_idx == 4:
+                freq = raw.lower()
+                if "daily" in freq:
+                    user_state["profile"]["check_in_freq"] = "daily"
+                elif "weekly" in freq:
+                    user_state["profile"]["check_in_freq"] = "weekly"
+                else:
+                    user_state["profile"]["check_in_freq"] = "on_demand"
+            if q_idx == 5:
+                pref = raw.lower()
+                if "short" in pref:
+                    user_state["profile"]["preference"] = "short"
+                elif "long" in pref or "guided" in pref:
+                    user_state["profile"]["preference"] = "long"
+                elif "medium" in pref:
+                    user_state["profile"]["preference"] = "medium"
+                else:
+                    user_state["profile"]["preference"] = "short"
+
+        if q_idx < len(ONBOARDING_QUESTIONS):
+            question = ONBOARDING_QUESTIONS[q_idx]
+            user_state["current_question"] += 1
+            return f"ONBOARDING:{question}"
+
+        user_state["onboarding_complete"] = True
+        save_kb(wellness_kb)
+        return "ONBOARDING_COMPLETE:Thanks for sharing! I'm ready to support you now. How are you feeling?"
+
+    # AFTER ONBOARDING
+    curr_topics = detect_topics(raw, wellness_kb)
+    memory_topics = list(user_state.get("last_topics", []))
+    detected_from = "none"
+
+    if curr_topics:
+        detected_topics = list(dict.fromkeys(curr_topics))
+        detected_from = "current"
+    elif memory_topics:
+        detected_topics = list(dict.fromkeys(memory_topics))
+        detected_from = "memory"
+    else:
+        detected_topics = []
+
+    # Prioritize primary goal
+    primary_goal = user_state.get("profile", {}).get("primary_goal")
+    if primary_goal and primary_goal not in detected_topics:
+        detected_topics.insert(0, primary_goal)
+
+    kb_matches = {t: wellness_kb.get(t, []) for t in detected_topics}
+
+    if raw:
+        log_checkin(raw, detected_topics)
+    update_diagnosis()
+    offer_info = should_offer_diagnosis(raw)
+
+    if offer_info.get("offer", False):
+        recent = user_state.get("user_journal", [])[-10:]
+        rule_diag = user_state.get("diagnosis", [])
+        profile_focus = user_state.get("profile", {}).get("primary_goal", "general wellbeing")
+
+        offer_payload = {
+            "profile_focus": profile_focus,
+            "rule_diagnosis": rule_diag,
+            "recent_journal_excerpt": recent,
+            "offer_reason": offer_info.get("reason"),
+            "auto_provide": offer_info.get("auto_provide"),
+            "urgent": offer_info.get("urgent", False),
+            "note": "This is not a medical diagnosis. Consult a licensed professional for clinical assessment."
+        }
+        return f"[OFFER_DIAGNOSIS]\n{json.dumps(offer_payload, indent=2)}\n[/OFFER_DIAGNOSIS]"
+
+    suggest_immediately = False
+    if detected_from == "current" and (explicit_help_request(raw) or any(w in raw.lower() for w in ["stressed", "anxious", "can't sleep", "anxiety", "panic"])):
+        suggest_immediately = True
+    elif detected_from == "current":
+        pref = user_state.get("profile", {}).get("preference", "short")
+        suggest_immediately = (pref == "short")
+
+    profile_summary = "; ".join([f"{k}: {v}" for k, v in user_state.get("profile", {}).items()]) or "none"
+    kb_summary = " | ".join([f"{t}: {', '.join(v[:3])}" for t, v in kb_matches.items() if v]) or "none"
+
+    context = (
+        "[CONTEXT]\n"
+        f"profile_summary: {profile_summary}\n"
+        f"detected_from: {detected_from}\n"
+        f"detected_topics: {', '.join(detected_topics) or 'none'}\n"
+        f"kb_summary: {kb_summary}\n"
+        f"suggest_immediately: {suggest_immediately}\n"
+        f"raw_input: {raw}\n"
+        "[/CONTEXT]"
+    )
+    return context
+
+# -------------------
+# Agent instructions
+# -------------------
+instruction_text = (
+    "You are an empathetic, therapist-like youth wellness assistant. "
+    "Always call 'wellness_tool' first. The tool may return:\n"
+    "- 'ONBOARDING:' → ask that question directly.\n"
+    "- 'ONBOARDING_COMPLETE:' → present it directly.\n"
+    "- '[CONTEXT]...[/CONTEXT]' → use it for reasoning.\n"
+    "- '[OFFER_DIAGNOSIS]...[/OFFER_DIAGNOSIS]' → tool is offering a diagnosis summary.\n\n"
+
+    "### General Style:\n"
+    "- Warm, reflective, supportive tone. Randomize phrasing.\n"
+    "- Respect user preference (short, medium, long) for style:\n"
+    "  * Short → 1–3 sentences, plain words, direct tips.\n"
+    "  * Medium → 2–4 sentences, balance detail and brevity.\n"
+    "  * Long → 3–6 sentences, reflective and exploratory.\n"
+    "- Crucial diagnosis/safety overrides brevity: still deliver full content, but if preference=short, break into simple steps/bullets.\n"
+    "- If answers conflict with onboarding (e.g., happy now but stressed before), acknowledge gently, use it as input for reasoning, never nag.\n\n"
+
+    "### CONTEXT handling:\n"
+    "- Compare raw_input vs. last_emotion and profile. Recognize changes or contradictions.\n"
+    "- Prioritize 'primary_goal' when giving advice (e.g., if sleep is the goal, bias stress advice toward sleep improvement).\n"
+    "- Paraphrase KB content into natural tips, never paste verbatim.\n\n"
+
+    "### OFFER_DIAGNOSIS handling:\n"
+    "- If urgent=True: immediately provide compassionate, clear crisis guidance, encourage professional/crisis hotline.\n"
+    "- If auto_provide=True (not urgent): present concise DIAGNOSIS + patterns + RECOMMENDATIONS with empathy.\n"
+    "- If auto_provide=False: gently ask if user wants the summary, without pressure.\n"
+    "- Always remind that this is not a medical diagnosis and a professional should be consulted if needed."
+)
+
+# -------------------
+# Register agent
+# -------------------
+wellness_ft = wellness_tool
+root_agent = Agent(
+    name="wellness_assistant",
+    model="gemini-2.5-flash",
+    instruction=instruction_text,
+    description="Therapist-like assistant with onboarding, context reasoning, and proactive diagnosis",
+    tools=[wellness_ft],
+)
